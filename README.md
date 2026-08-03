@@ -1,12 +1,12 @@
 # 🎯 MagangTracking (MagangHub Tracker)
 
 ![Go](https://img.shields.io/badge/Go-1.22+-00ADD8?style=flat&logo=go)
+![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E?style=flat&logo=supabase)
 ![Next.js](https://img.shields.io/badge/Next.js-16-black?style=flat&logo=nextdotjs)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind-v4-38BDF8?style=flat&logo=tailwindcss)
-![SQLite](https://img.shields.io/badge/SQLite-3-003B57?style=flat&logo=sqlite)
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
 
-**MagangTracking** adalah aplikasi *fullstack* (Go + Next.js) yang dirancang untuk membantu mahasiswa dan *fresh graduate* mencari, menyaring, menganalisis, serta melacak lamaran magang dari portal resmi **MagangHub Kemnaker**.
+**MagangTracking** adalah aplikasi *fullstack* (Go + Next.js + Supabase PostgreSQL) yang dirancang untuk membantu mahasiswa dan *fresh graduate* mencari, menyaring, menganalisis, serta melacak lamaran magang dari portal resmi **MagangHub Kemnaker**.
 
 ---
 
@@ -35,7 +35,7 @@
 | Layer | Teknologi / Tool |
 | :--- | :--- |
 | **Backend** | Go (Gin Framework, GORM ORM) |
-| **Database** | SQLite (`maganghub.db`) |
+| **Database** | **Supabase PostgreSQL** (Cloud Pooler, Port 6543) / *SQLite Fallback* |
 | **Frontend** | Next.js 16 (App Router), React 19, TypeScript |
 | **Styling** | Tailwind CSS v4 |
 | **Scraper** | Go Client ke API Publik MagangHub Kemnaker |
@@ -49,7 +49,7 @@
 magangtracking/
 ├── backend-go/                # Backend API (Go + Gin)
 │   ├── cmd/main.go            # Entrypoint utama server backend
-│   ├── config/                # Environment loader & Inisialisasi Database
+│   ├── config/                # Environment loader & Inisialisasi Database (Supabase PostgreSQL / SQLite)
 │   ├── dto/                   # Request & Response Data Transfer Objects
 │   ├── handlers/              # Admin, Application, Dashboard, Scrape, & Vacancy handlers
 │   ├── middleware/            # Security headers, User Auth, & Rate Limiter
@@ -82,11 +82,15 @@ cd backend-go
 # Salin konfigurasi environment
 cp .env.example .env
 
+# Edit .env dan sesuaikan SUPABASE_DB_URL
+# USE_SUPABASE=true
+# SUPABASE_DB_URL=postgresql://postgres:[PASSWORD]@db.[PROJECT-REF].supabase.co:6543/postgres?prefer_simple_protocol=true
+
 # Jalankan server Backend (Port 8080)
 go run cmd/main.go
 ```
 
-Backend REST API akan aktif di `http://localhost:8080`.
+Backend REST API akan aktif di `http://localhost:8080` dan terhubung langsung ke database Cloud Supabase PostgreSQL.
 
 ### 2. Menjalankan Frontend (Next.js)
 
@@ -123,7 +127,7 @@ Buka browser Anda di `http://localhost:3000`.
 
 - **Sumber Data**: Data lowongan diperoleh melalui API publik resmi **MagangHub Kementerian Ketenagakerjaan (Kemnaker) Republik Indonesia**.
 - **Atribusi**: Seluruh data nama instansi, deskripsi posisi, dan kuota milik Kementerian Ketenagakerjaan RI.
-- **Privasi**: Data status & catatan lamaran pribadi Anda disimpan secara aman di database lokal SQLite dan tidak dikirimkan ke server pihak ketiga mana pun.
+- **Privasi**: Data status & catatan lamaran pribadi Anda disimpan secara aman di Supabase PostgreSQL / lokal DB dan tidak dikirimkan ke pihak ketiga mana pun.
 
 ---
 
