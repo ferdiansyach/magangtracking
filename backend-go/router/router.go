@@ -1,11 +1,14 @@
 package router
 
 import (
+	"context"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
 
+	"backend-go/config"
 	"backend-go/handlers"
 	"backend-go/middleware"
 
@@ -15,6 +18,27 @@ import (
 
 func SetupRouter() *gin.Engine {
 	r := gin.Default()
+	var proxies []string
+	if value := os.Getenv("TRUSTED_PROXIES"); value != "" {
+		proxies = strings.Split(value, ",")
+	}
+	trustedIngress := make([]netip.Prefix, 0, len(proxies))
+	for i, proxy := range proxies {
+		proxy = strings.TrimSpace(proxy)
+		proxies[i] = proxy
+		if addr, err := netip.ParseAddr(proxy); err == nil {
+			trustedIngress = append(trustedIngress, netip.PrefixFrom(addr, addr.BitLen()))
+		} else if prefix, err := netip.ParsePrefix(proxy); err == nil {
+			trustedIngress = append(trustedIngress, prefix)
+		}
+	}
+	if err := r.SetTrustedProxies(proxies); err != nil {
+		panic(err)
+	}
+	r.Use(func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+		c.Next()
+	})
 
 	// 1. Security Headers Middleware
 	r.Use(middleware.SecurityHeaders())
@@ -32,7 +56,7 @@ func SetupRouter() *gin.Engine {
 	r.Use(cors.New(cors.Config{
 		AllowOrigins:     allowedOrigins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Admin-Token", "X-User-Session", "CF-Access-Jwt-Assertion", "CF-Access-Authenticated-User-Email", "CF-Connecting-IP"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Admin-Token", "X-User-Session", "X-Requested-With"},
 		ExposeHeaders:    []string{"Content-Length"},
 		AllowCredentials: true,
 		MaxAge:           12 * time.Hour,
@@ -47,8 +71,43 @@ func SetupRouter() *gin.Engine {
 
 	// Health Check
 	r.GET("/health", func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		defer cancel()
+		if config.DB == nil {
+			c.JSON(503, gin.H{"status": "unavailable"})
+			return
+		}
+		pool, err := config.DB.DB()
+		if err != nil || pool.PingContext(ctx) != nil {
+			c.JSON(503, gin.H{"status": "unavailable"})
+			return
+		}
 		c.JSON(200, gin.H{"status": "ok", "service": "backend-go", "db": "connected"})
 	})
+
+	// The trusted ingress must validate Cloudflare Access and overwrite client-supplied identity headers.
+	adminIdentity := func(c *gin.Context) {
+		expected := os.Getenv("ALLOWED_ADMIN_EMAIL")
+		if expected == "" {
+			c.Next()
+			return
+		}
+		peer, err := netip.ParseAddrPort(c.Request.RemoteAddr)
+		trusted := false
+		if err == nil {
+			for _, prefix := range trustedIngress {
+				if prefix.Contains(peer.Addr().Unmap()) {
+					trusted = true
+					break
+				}
+			}
+		}
+		if !trusted || !strings.EqualFold(c.GetHeader("CF-Access-Authenticated-User-Email"), expected) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"detail": "Identitas admin tidak diizinkan."})
+			return
+		}
+		c.Next()
+	}
 
 	adminOnly := func(c *gin.Context) {
 		adminPIN := os.Getenv("ADMIN_PIN")
@@ -56,17 +115,6 @@ func SetupRouter() *gin.Engine {
 			c.JSON(http.StatusForbidden, gin.H{"detail": "Akses Ditolak: Konfigurasi ADMIN_PIN server belum diatur."})
 			c.Abort()
 			return
-		}
-
-		// Cloudflare Zero Trust Access Enforcement (Optional via env ALLOWED_ADMIN_EMAIL)
-		allowedAdminEmail := os.Getenv("ALLOWED_ADMIN_EMAIL")
-		cfAccessEmail := c.GetHeader("CF-Access-Authenticated-User-Email")
-		if allowedAdminEmail != "" {
-			if cfAccessEmail == "" || !strings.EqualFold(cfAccessEmail, allowedAdminEmail) {
-				c.JSON(http.StatusForbidden, gin.H{"detail": "Akses Ditolak: Email Cloudflare Zero Trust tidak terverifikasi atau tidak terdaftar sebagai Super Admin."})
-				c.Abort()
-				return
-			}
 		}
 
 		token := c.GetHeader("Authorization")
@@ -88,10 +136,10 @@ func SetupRouter() *gin.Engine {
 	api := r.Group("/api")
 	{
 		// Admin Auth Routes (Protected with strict rate limiting against brute-force)
-		adminAuth := api.Group("/admin")
-		adminAuth.Use(loginLimiter.Middleware())
+		adminAuth := api.Group("/admin", adminIdentity)
+
 		{
-			adminAuth.POST("/login", handlers.AdminLogin)
+			adminAuth.POST("/login", loginLimiter.Middleware(), handlers.AdminLogin)
 			adminAuth.POST("/logout", handlers.AdminLogout)
 			adminAuth.GET("/verify", handlers.AdminVerifySession)
 		}
@@ -100,10 +148,12 @@ func SetupRouter() *gin.Engine {
 		api.GET("/dashboard", handlers.GetDashboard)
 		api.GET("/dashboard/analytics", handlers.GetDashboardAnalytics)
 		api.GET("/vacancies", handlers.GetVacancies)
+		api.GET("/vacancies/filters", handlers.GetVacancyFilters)
 		api.GET("/vacancies/:id", handlers.GetVacancyByID)
+		api.GET("/vacancies/:id/history", handlers.GetVacancyHistory)
 
 		// Account Linking (Generates User Session Token)
-		api.POST("/applications/connect-account", loginLimiter.Middleware(), handlers.ConnectAccount)
+		api.POST("/applications/connect-account", middleware.NewRateLimiter(10, time.Minute).Middleware(), handlers.ConnectAccount)
 
 		// Protected Applications (Requires User Auth Token & Returns Account-Isolated Data)
 		appRoutes := api.Group("/applications")
@@ -114,18 +164,21 @@ func SetupRouter() *gin.Engine {
 			appRoutes.POST("", handlers.CreateApplication)
 			appRoutes.PATCH("/:id", handlers.UpdateApplication)
 			appRoutes.DELETE("/:id", handlers.DeleteApplication)
-			appRoutes.POST("/sync-token", handlers.SyncToken)
+			appRoutes.POST("/logout", handlers.DisconnectAccount)
 			appRoutes.POST("/sync-json", handlers.SyncJson)
 		}
 
 		// Scrape Settings & Logs (Protected by Super Admin Session Token)
 		scrape := api.Group("/scrape")
-		scrape.Use(adminOnly)
+		scrape.Use(adminIdentity, adminOnly)
 		{
 			scrape.GET("/config", handlers.GetScrapeConfig)
 			scrape.POST("/config", handlers.UpdateScrapeConfig)
+			scrape.PUT("/config/:id", handlers.UpdateScrapeConfigByID)
 			scrape.POST("/trigger", handlers.TriggerScrape)
 			scrape.GET("/logs", handlers.GetScrapeLogs)
+			scrape.POST("/cleanup/preview", handlers.PreviewScrapeCleanup)
+			scrape.POST("/cleanup", handlers.ExecuteScrapeCleanup)
 		}
 	}
 

@@ -1,145 +1,58 @@
 package middleware
 
 import (
+	"backend-go/config"
+	"backend-go/models"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
-	"net/http"
-	"sync"
-	"time"
-
+	"errors"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	"net/http"
+	"strings"
+	"time"
 )
 
-// UserSession holds per-user session data.
-type UserSession struct {
-	UserID    string
-	ExpiresAt time.Time
-}
-
-var (
-	userSessions = make(map[string]UserSession)
-	userMutex    sync.RWMutex
-)
-
-// GenerateUserToken creates a cryptographically secure user session token.
-func GenerateUserToken() string {
+func NewSecret(prefix string) string {
 	b := make([]byte, 24)
-	if _, err := rand.Read(b); err != nil {
-		panic("crypto/rand read failed: " + err.Error())
-	}
-	return "usr_" + hex.EncodeToString(b)
+	rand.Read(b)
+	return prefix + hex.EncodeToString(b)
 }
 
-// CreateUserSession registers a new user session and returns the token.
-// The session expires after the given TTL.
-func CreateUserSession(userID string, ttl time.Duration) string {
-	token := GenerateUserToken()
-
-	userMutex.Lock()
-	defer userMutex.Unlock()
-
-	// Clean old sessions for same userID (only allow 1 active session per user)
-	for k, v := range userSessions {
-		if v.UserID == userID {
-			delete(userSessions, k)
-		}
-	}
-
-	userSessions[token] = UserSession{
-		UserID:    userID,
-		ExpiresAt: time.Now().Add(ttl),
-	}
-
-	return token
+func Digest(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return hex.EncodeToString(sum[:])
 }
 
-// GetUserSession returns the UserSession for the given token, or nil if invalid/expired.
-func GetUserSession(token string) *UserSession {
-	if token == "" {
-		return nil
+// Only hashed, newly issued device sessions can authenticate. Legacy rows are never restored.
+func GetUserSession(token string) (*models.UserSessionDB, error) {
+	if !strings.HasPrefix(token, "usr2_") || len(token) != 53 {
+		return nil, nil
 	}
-
-	userMutex.RLock()
-	session, exists := userSessions[token]
-	userMutex.RUnlock()
-
-	if !exists {
-		return nil
+	var sess models.UserSessionDB
+	err := config.DB.Where("token = ? AND expires_at > ?", Digest(token), time.Now()).First(&sess).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
 	}
-
-	if time.Now().After(session.ExpiresAt) {
-		userMutex.Lock()
-		delete(userSessions, token)
-		userMutex.Unlock()
-		return nil
+	if err != nil {
+		return nil, err
 	}
-
-	return &session
+	return &sess, nil
 }
 
-// DestroyUserSession removes a user session token.
-func DestroyUserSession(token string) {
-	if token == "" {
-		return
-	}
-	userMutex.Lock()
-	delete(userSessions, token)
-	userMutex.Unlock()
-}
-
-// DestroyUserSessionsByUserID removes all sessions for a given userID.
-func DestroyUserSessionsByUserID(userID string) {
-	userMutex.Lock()
-	defer userMutex.Unlock()
-	for k, v := range userSessions {
-		if v.UserID == userID {
-			delete(userSessions, k)
-		}
-	}
-}
-
-// UserAuth is a Gin middleware that requires a valid user session.
-// It extracts the token from "X-User-Session" header,
-// validates it, and sets "user_id" in the Gin context.
 func UserAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		token := c.GetHeader("X-User-Session")
-		if token == "" {
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"detail": "Akses ditolak. Silakan hubungkan akun Kemnaker Anda terlebih dahulu.",
-			})
-			c.Abort()
+		session, err := GetUserSession(c.GetHeader("X-User-Session"))
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"detail": "Gagal memeriksa sesi. Coba lagi nanti."})
 			return
 		}
-
-		session := GetUserSession(token)
-		if session == nil {
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"detail": "Sesi Anda telah berakhir. Silakan login ulang di Pengaturan.",
-			})
-			c.Abort()
+		if session == nil || session.UserID == "" {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"detail": "Sesi tidak aktif. Masuk kembali dengan kode akses di Pengaturan."})
 			return
 		}
-
-		// Set user_id in context for downstream handlers
 		c.Set("user_id", session.UserID)
 		c.Next()
 	}
-}
-
-// CleanupExpiredUserSessions runs periodically to remove expired sessions.
-func init() {
-	go func() {
-		for {
-			time.Sleep(5 * time.Minute)
-			userMutex.Lock()
-			now := time.Now()
-			for k, v := range userSessions {
-				if now.After(v.ExpiresAt) {
-					delete(userSessions, k)
-				}
-			}
-			userMutex.Unlock()
-		}
-	}()
 }

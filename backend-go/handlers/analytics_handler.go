@@ -11,6 +11,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const aggregateColumns = `COUNT(*) AS total_vacancies, COALESCE(SUM(kuota),0) AS total_kuota,
+ COALESCE(SUM(jumlah_pendaftar),0) AS total_pendaftar, COALESCE(AVG(peluang_lolos),0) AS avg_peluang`
+
 // GetDashboardAnalytics handles GET /api/dashboard/analytics
 func GetDashboardAnalytics(c *gin.Context) {
 	db := config.DB
@@ -28,94 +31,44 @@ func GetDashboardAnalytics(c *gin.Context) {
 	var majorStats dto.MajorAnalyticsResponse
 	majorStats.Prodi = prodi
 
-	var totalVacancies, totalKuota, totalPendaftar int64
-	var avgPeluang float64
-
+	filter := prodi
 	if strings.EqualFold(prodi, "Semua Jurusan") || strings.EqualFold(prodi, "Semua") {
-		db.Model(&models.Vacancy{}).Count(&totalVacancies)
-		db.Model(&models.Vacancy{}).Select("COALESCE(SUM(kuota), 0)").Scan(&totalKuota)
-		db.Model(&models.Vacancy{}).Select("COALESCE(SUM(jumlah_pendaftar), 0)").Scan(&totalPendaftar)
-		db.Model(&models.Vacancy{}).Select("COALESCE(AVG(peluang_lolos), 0)").Scan(&avgPeluang)
-	} else {
-		prodiPattern := "%" + prodi + "%"
-		db.Model(&models.Vacancy{}).
-			Where("program_studi LIKE ? OR posisi LIKE ? OR deskripsi_posisi LIKE ?", prodiPattern, prodiPattern, prodiPattern).
-			Count(&totalVacancies)
-
-		if totalVacancies == 0 {
-			var keyword string
-			if strings.Contains(strings.ToLower(prodi), "informasi") || strings.Contains(strings.ToLower(prodi), "komputer") {
-				keyword = "%Informatika%"
-			} else if strings.Contains(strings.ToLower(prodi), "manajemen") || strings.Contains(strings.ToLower(prodi), "bisnis") {
-				keyword = "%Manajemen%"
-			} else {
-				keyword = "%Semua Jurusan%"
-			}
-
-			db.Model(&models.Vacancy{}).
-				Where("program_studi LIKE ? OR posisi LIKE ? OR deskripsi_posisi LIKE ?", keyword, keyword, keyword).
-				Count(&totalVacancies)
-
-			db.Model(&models.Vacancy{}).
-				Where("program_studi LIKE ? OR posisi LIKE ? OR deskripsi_posisi LIKE ?", keyword, keyword, keyword).
-				Select("COALESCE(SUM(kuota), 0)").Scan(&totalKuota)
-
-			db.Model(&models.Vacancy{}).
-				Where("program_studi LIKE ? OR posisi LIKE ? OR deskripsi_posisi LIKE ?", keyword, keyword, keyword).
-				Select("COALESCE(SUM(jumlah_pendaftar), 0)").Scan(&totalPendaftar)
-
-			db.Model(&models.Vacancy{}).
-				Where("program_studi LIKE ? OR posisi LIKE ? OR deskripsi_posisi LIKE ?", keyword, keyword, keyword).
-				Select("COALESCE(AVG(peluang_lolos), 0)").Scan(&avgPeluang)
-		} else {
-			db.Model(&models.Vacancy{}).
-				Where("program_studi LIKE ? OR posisi LIKE ? OR deskripsi_posisi LIKE ?", prodiPattern, prodiPattern, prodiPattern).
-				Select("COALESCE(SUM(kuota), 0)").Scan(&totalKuota)
-
-			db.Model(&models.Vacancy{}).
-				Where("program_studi LIKE ? OR posisi LIKE ? OR deskripsi_posisi LIKE ?", prodiPattern, prodiPattern, prodiPattern).
-				Select("COALESCE(SUM(jumlah_pendaftar), 0)").Scan(&totalPendaftar)
-
-			db.Model(&models.Vacancy{}).
-				Where("program_studi LIKE ? OR posisi LIKE ? OR deskripsi_posisi LIKE ?", prodiPattern, prodiPattern, prodiPattern).
-				Select("COALESCE(AVG(peluang_lolos), 0)").Scan(&avgPeluang)
-		}
+		filter = ""
+	}
+	if err := buildVacancyQuery(db, "", "", filter, "", "", "", "").Select(aggregateColumns).Scan(&majorStats).Error; err != nil {
+		dbError(c)
+		return
 	}
 
-	majorStats.TotalVacancies = totalVacancies
-	majorStats.TotalKuota = totalKuota
-	majorStats.TotalPendaftar = totalPendaftar
-	majorStats.AvgPeluang = avgPeluang
-
-	// 2. Golden Opportunities (Peluang Emas)
 	var goldenVacancies []models.Vacancy
-	db.Model(&models.Vacancy{}).
-		Where("kuota >= 2 AND (jumlah_pendaftar < kuota * 5 OR jumlah_pendaftar < 30)").
-		Order("peluang_lolos DESC, kuota DESC").
-		Limit(5).
-		Find(&goldenVacancies)
-
-	if len(goldenVacancies) == 0 {
-		db.Model(&models.Vacancy{}).Order("peluang_lolos DESC").Limit(5).Find(&goldenVacancies)
+	if err := db.Where("kuota >= 2 AND peluang_lolos >= ?", 0.7).Order("peluang_lolos DESC, kuota DESC, id DESC").Limit(5).Find(&goldenVacancies).Error; err != nil {
+		dbError(c)
+		return
 	}
 
 	// 3. Top Companies by Total Quota
 	var topCompanies []dto.TopCompanyStat
-	db.Table("vacancies").
+	if err := db.Table("vacancies").
 		Select("nama_perusahaan, COUNT(*) as total_vacancies, COALESCE(SUM(kuota), 0) as total_kuota").
 		Where("nama_perusahaan != ''").
 		Group("nama_perusahaan").
 		Order("total_kuota DESC").
 		Limit(5).
-		Scan(&topCompanies)
+		Scan(&topCompanies).Error; err != nil {
+		dbError(c)
+		return
+	}
 
 	// 4. Fetch Available Majors dynamically from Kemnaker DB
 	var availableMajors []string
-	db.Table("vacancies").
+	if err := db.Table("vacancies").
 		Select("DISTINCT program_studi").
 		Where("program_studi != ''").
 		Limit(25).
-		Pluck("program_studi", &availableMajors)
+		Pluck("program_studi", &availableMajors).Error; err != nil {
+		dbError(c)
+		return
+	}
 
 	popularMajors := []string{
 		"Semua Jurusan",

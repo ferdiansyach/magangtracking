@@ -14,7 +14,7 @@ const (
 
 type Application struct {
 	ID             uint              `gorm:"primaryKey;autoIncrement" json:"id"`
-	UserID         string            `gorm:"type:varchar(255);index;default:''" json:"user_id"`
+	UserID         string            `gorm:"type:varchar(255);index;default:''" json:"-"`
 	VacancyID      uint              `gorm:"index" json:"vacancy_id"`
 	Status         ApplicationStatus `gorm:"type:varchar(30);default:'BELUM_MELAMAR';index" json:"status"`
 	CatatanPribadi string            `gorm:"type:text" json:"catatan_pribadi"`

@@ -1,38 +1,22 @@
 package handlers
 
 import (
-	"crypto/rand"
-	"encoding/hex"
+	"crypto/subtle"
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
+
+	"backend-go/config"
+	"backend-go/middleware"
+	"backend-go/models"
 
 	"github.com/gin-gonic/gin"
 )
 
-type SessionInfo struct {
-	ExpiresAt time.Time
-}
-
-var (
-	adminSessions = make(map[string]SessionInfo)
-	sessionMutex  sync.RWMutex
-)
-
-// GenerateSecureToken creates a cryptographically secure admin session token
-func generateSecureToken() string {
-	b := make([]byte, 24)
-	if _, err := rand.Read(b); err != nil {
-		panic("crypto/rand read failed: " + err.Error())
-	}
-	return "adm_token_" + hex.EncodeToString(b)
-}
-
-// IsAdminTokenValid checks if a token exists and is not expired
+// IsAdminTokenValid checks if a token exists in database and is not expired
 func IsAdminTokenValid(token string) bool {
-	if token == "" {
+	if token == "" || config.DB == nil {
 		return false
 	}
 
@@ -40,19 +24,15 @@ func IsAdminTokenValid(token string) bool {
 	token = strings.TrimPrefix(token, "Bearer ")
 	token = strings.TrimSpace(token)
 
-	sessionMutex.RLock()
-	session, exists := adminSessions[token]
-	sessionMutex.RUnlock()
-
-	if !exists {
+	var sess models.AdminSessionDB
+	err := config.DB.Where("token = ?", middleware.Digest(token)).First(&sess).Error
+	if err != nil {
 		return false
 	}
 
-	if time.Now().After(session.ExpiresAt) {
+	if time.Now().After(sess.ExpiresAt) {
 		// Clean expired session
-		sessionMutex.Lock()
-		delete(adminSessions, token)
-		sessionMutex.Unlock()
+		config.DB.Where("token = ?", middleware.Digest(token)).Delete(&models.AdminSessionDB{})
 		return false
 	}
 
@@ -63,7 +43,7 @@ type AdminLoginRequest struct {
 	PIN string `json:"pin"`
 }
 
-// AdminLogin handles PIN authentication and returns an ephemeral session token
+// AdminLogin handles PIN authentication and returns a DB-persisted session token
 func AdminLogin(c *gin.Context) {
 	var req AdminLoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil || req.PIN == "" {
@@ -77,18 +57,27 @@ func AdminLogin(c *gin.Context) {
 		return
 	}
 
-	if req.PIN != expectedPIN {
+	if subtle.ConstantTimeCompare([]byte(req.PIN), []byte(expectedPIN)) != 1 {
 		c.JSON(http.StatusUnauthorized, gin.H{"detail": "PIN Super Admin yang Anda masukkan salah. Akses Ditolak."})
 		return
 	}
 
 	// Generate 2-hour session token
-	token := generateSecureToken()
+	token := middleware.NewSecret("adm_token_")
 	expiresAt := time.Now().Add(2 * time.Hour)
 
-	sessionMutex.Lock()
-	adminSessions[token] = SessionInfo{ExpiresAt: expiresAt}
-	sessionMutex.Unlock()
+	if config.DB == nil {
+		dbError(c)
+		return
+	}
+	sess := models.AdminSessionDB{
+		Token:     middleware.Digest(token),
+		ExpiresAt: expiresAt,
+	}
+	if err := config.DB.Create(&sess).Error; err != nil {
+		dbError(c)
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"message":    "Autentikasi Super Admin Berhasil",
@@ -97,7 +86,7 @@ func AdminLogin(c *gin.Context) {
 	})
 }
 
-// AdminLogout invalidates the session token
+// AdminLogout invalidates the session token in database
 func AdminLogout(c *gin.Context) {
 	token := c.GetHeader("Authorization")
 	if token == "" {
@@ -106,16 +95,17 @@ func AdminLogout(c *gin.Context) {
 	token = strings.TrimPrefix(token, "Bearer ")
 	token = strings.TrimSpace(token)
 
-	if token != "" {
-		sessionMutex.Lock()
-		delete(adminSessions, token)
-		sessionMutex.Unlock()
+	if token != "" && config.DB != nil {
+		if err := config.DB.Where("token = ?", middleware.Digest(token)).Delete(&models.AdminSessionDB{}).Error; err != nil {
+			dbError(c)
+			return
+		}
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Sesi Super Admin telah diakhiri."})
 }
 
-// AdminVerifySession verifies if current session token is active
+// AdminVerifySession verifies if current session token is active in database
 func AdminVerifySession(c *gin.Context) {
 	token := c.GetHeader("Authorization")
 	if token == "" {

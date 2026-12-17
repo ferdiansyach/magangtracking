@@ -8,7 +8,6 @@ import (
 	"backend-go/models"
 
 	"github.com/glebarez/sqlite"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -25,45 +24,43 @@ func InitDB() *gorm.DB {
 	}
 
 	var err error
-	var dialect gorm.Dialector
-
-	if useSupabase && supabaseURL != "" && supabaseURL != "postgresql://postgres:[YOUR-PASSWORD]@db.[YOUR-PROJECT-REF].supabase.co:5432/postgres" {
-		log.Println("⚡ Connecting to Supabase PostgreSQL Database...")
-		dialect = postgres.New(postgres.Config{
-			DSN:                  supabaseURL,
-			PreferSimpleProtocol: true, // Required for Supabase Transaction Pooler (port 6543)
-		})
+	if useSupabase {
+		DB, err = OpenPostgres(supabaseURL)
+		if err != nil {
+			log.Fatal(PostgresProblem(err))
+		}
 	} else {
-		log.Printf("📂 Connecting to Local SQLite Database (%s)...\n", sqlitePath)
-		dialect = sqlite.Open(sqlitePath)
+		DB, err = gorm.Open(sqlite.Open(sqlitePath), &gorm.Config{SkipDefaultTransaction: true, Logger: logger.Default.LogMode(logger.Silent)})
+		if err != nil {
+			log.Fatalf("Koneksi SQLite gagal: %v", err)
+		}
+
+		// Serialize writes on the local database and keep in-memory databases on one connection.
+		pool, err := DB.DB()
+		if err != nil {
+			log.Fatal("Koneksi SQLite tidak tersedia")
+		}
+		pool.SetMaxOpenConns(1)
+		if err := DB.Exec("PRAGMA foreign_keys = ON").Error; err != nil {
+			log.Fatal("Pemeriksaan relasi SQLite gagal")
+		}
 	}
-
-	DB, err = gorm.Open(dialect, &gorm.Config{
-		PrepareStmt:            false,
-		SkipDefaultTransaction: true,
-		Logger:                 logger.Default.LogMode(logger.Info),
-	})
-
-	if err != nil {
-		log.Fatalf("❌ Failed to connect to database: %v", err)
-	}
-
 	fmt.Println("✅ Database connection established successfully!")
 
 	// Auto-Migrate Schemas only for local SQLite or explicit flag
 	if !useSupabase || os.Getenv("AUTO_MIGRATE") == "true" {
-		err = DB.AutoMigrate(
-			&models.Vacancy{},
-			&models.Application{},
-			&models.ScrapeConfig{},
-			&models.ScrapeLog{},
-		)
+		err = DB.AutoMigrate(DatabaseModels()...)
 		if err != nil {
-			log.Printf("⚠️ Warning during AutoMigrate: %v\n", err)
+			log.Fatalf("AutoMigrate gagal: %v", err)
 		} else {
 			log.Println("✅ Database schemas auto-migrated cleanly!")
 		}
 	}
 
 	return DB
+}
+
+func DatabaseModels() []any {
+	return []any{&models.Vacancy{}, &models.VacancyObservation{}, &models.Application{}, &models.ScrapeConfig{},
+		&models.ScrapeLog{}, &models.TrackerAccount{}, &models.UserSessionDB{}, &models.AdminSessionDB{}}
 }

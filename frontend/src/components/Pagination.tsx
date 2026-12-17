@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -17,16 +17,11 @@ export const Pagination: React.FC<PaginationProps> = ({
 }) => {
   const [jumpInput, setJumpInput] = useState<string>("");
 
-  useEffect(() => {
-    setJumpInput("");
-  }, [currentPage]);
-
   if (totalPages <= 1) return null;
 
   // Generate page numbers array with ellipsis
   const getPageNumbers = () => {
     const pages: (number | string)[] = [];
-    const maxVisible = 5;
 
     if (totalPages <= 7) {
       for (let i = 1; i <= totalPages; i++) pages.push(i);
@@ -81,7 +76,7 @@ export const Pagination: React.FC<PaginationProps> = ({
         <button
           onClick={() => onPageChange(1)}
           disabled={currentPage === 1}
-          className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-100 hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition-all"
+          className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-100 hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
           title="Halaman Pertama"
         >
           <ChevronsLeft className="w-4 h-4" />
@@ -89,16 +84,16 @@ export const Pagination: React.FC<PaginationProps> = ({
 
         {/* Previous Page */}
         <button
-          onClick={() => onPageChange(Math.max(1, currentPage - 1))}
+          aria-label="Halaman sebelumnya" onClick={() => onPageChange(Math.max(1, currentPage - 1))}
           disabled={currentPage === 1}
-          className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800 text-xs font-semibold disabled:opacity-30 disabled:pointer-events-none flex items-center gap-1 transition-all"
+          className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800 text-xs font-semibold disabled:opacity-30 disabled:cursor-not-allowed flex items-center gap-1 transition-colors"
         >
           <ChevronLeft className="w-4 h-4" />
           <span className="hidden xs:inline">Sebelumnya</span>
         </button>
 
         {/* Numbered Page Pills */}
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {pages.map((p, idx) => {
             if (typeof p === "string") {
               return (
@@ -112,9 +107,10 @@ export const Pagination: React.FC<PaginationProps> = ({
             return (
               <button
                 key={p}
+                aria-current={isActive ? "page" : undefined}
                 onClick={() => onPageChange(p)}
                 className={cn(
-                  "min-w-[34px] h-[34px] rounded-xl text-xs font-bold transition-all flex items-center justify-center border",
+                  "min-w-[34px] h-[34px] rounded-xl text-xs font-bold transition-colors flex items-center justify-center border",
                   isActive
                     ? "bg-indigo-600 border-indigo-400 text-white shadow-md shadow-indigo-500/25 scale-[1.05]"
                     : "bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-800 hover:border-slate-700"
@@ -128,9 +124,9 @@ export const Pagination: React.FC<PaginationProps> = ({
 
         {/* Next Page */}
         <button
-          onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
+          aria-label="Halaman berikutnya" onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
           disabled={currentPage === totalPages}
-          className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800 text-xs font-semibold disabled:opacity-30 disabled:pointer-events-none flex items-center gap-1 transition-all"
+          className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800 text-xs font-semibold disabled:opacity-30 disabled:cursor-not-allowed flex items-center gap-1 transition-colors"
         >
           <span className="hidden xs:inline">Selanjutnya</span>
           <ChevronRight className="w-4 h-4" />
@@ -140,7 +136,7 @@ export const Pagination: React.FC<PaginationProps> = ({
         <button
           onClick={() => onPageChange(totalPages)}
           disabled={currentPage === totalPages}
-          className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-100 hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition-all"
+          className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-100 hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
           title="Halaman Terakhir"
         >
           <ChevronsRight className="w-4 h-4" />
@@ -151,20 +147,21 @@ export const Pagination: React.FC<PaginationProps> = ({
       <form onSubmit={handleJumpSubmit} className="flex items-center gap-1.5 shrink-0">
         <span className="text-xs text-slate-400 font-medium">Lompat:</span>
         <input
-          type="number"
+          type="number" aria-label="Nomor halaman"
           min={1}
           max={totalPages}
           value={jumpInput}
           onChange={(e) => setJumpInput(e.target.value)}
           placeholder={`1-${totalPages}`}
-          className="w-16 px-2.5 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs font-bold text-center text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-indigo-500/80 transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+          className="w-16 px-2.5 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs font-bold text-center text-slate-100 placeholder:text-slate-600  focus:border-indigo-500/80 transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
         />
         <button
           type="submit"
-          className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-all shadow-sm"
+          className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-colors shadow-sm"
         >
-          Go
+          Lompat
         </button>
+
       </form>
     </div>
   );

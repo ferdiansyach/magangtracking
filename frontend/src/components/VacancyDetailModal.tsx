@@ -1,26 +1,37 @@
-import React, { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import React, { useState } from "react";
+import Link from "next/link";
+import { Dialog } from "./Dialog";
+import { ObservationDate } from "./CatalogStatus";
+import { VacancyHistory } from "./VacancyHistory";
 import { Vacancy } from "@/types";
-import { getKemnakerOfficialUrl, getKemnakerSearchUrl, cleanText } from "@/lib/api";
+import { api, ApiError, getKemnakerOfficialUrl, cleanText } from "@/lib/api";
+import { formatTitle, formatLocation } from "@/lib/utils";
+import { PeluangBadge } from "@/components/StatusBadge";
+import { MapPin, X, ExternalLink, Bookmark } from "lucide-react";
 
 interface VacancyDetailModalProps {
-  vacancy: Vacancy | null;
+  vacancy: Vacancy;
   onClose: () => void;
 }
 
 export const VacancyDetailModal: React.FC<VacancyDetailModalProps> = ({ vacancy, onClose }) => {
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
-
-  if (!mounted || !vacancy) return null;
+  const [state, setState] = useState<"idle" | "saving" | "saved" | "login">("idle");
+  const [error, setError] = useState("");
+  async function track() {
+    setState("saving");
+    setError("");
+    try {
+      await api.createApplication(vacancy.id);
+      setState("saved");
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) setState("login");
+      else if (e instanceof ApiError && e.status === 409) setState("saved");
+      else {
+        setState("idle");
+        setError(e instanceof Error ? e.message : "Gagal menyimpan lowongan.");
+      }
+    }
+  }
 
   // Process & clean description and extract location string if present
   let descriptionClean = cleanText(vacancy.deskripsi_posisi);
@@ -34,66 +45,71 @@ export const VacancyDetailModal: React.FC<VacancyDetailModalProps> = ({ vacancy,
 
   const locationText = extractedLocation || cleanText(vacancy.nama_kabupaten) || "Indonesia";
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6 md:p-8 bg-black/75 backdrop-blur-md animate-fade-in"
-      onClick={onClose}
-    >
-      <div
-        className="glass-panel w-full max-w-2xl max-h-[85vh] flex flex-col shadow-2xl rounded-2xl border border-slate-800 overflow-hidden bg-[#0d131f] text-slate-100 animate-scale-up"
-        onClick={(e) => e.stopPropagation()}
-      >
+  return (
+    <Dialog titleId="vacancy-modal-title" onClose={onClose} busy={state === "saving"} className="max-w-2xl">
         {/* Header */}
-        <div className="p-5 sm:p-6 border-b border-slate-800/80 flex items-start justify-between gap-4 bg-slate-900/60">
+        <div className="p-5 sm:p-6 border-b border-slate-800/80 flex items-start justify-between gap-4 bg-slate-950/60">
           <div>
-            <span className="inline-block px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 mb-2">
-              {vacancy.batch || "Batch 1 · 2026"}
+            <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-500/10 text-indigo-300 border border-indigo-500/25 mb-2 font-mono">
+              {vacancy.batch || "Batch belum diketahui"}
             </span>
-            <h2 className="text-xl font-bold text-slate-100 leading-snug">
-              {cleanText(vacancy.posisi)}
+            <h2 id="vacancy-modal-title" className="text-xl sm:text-2xl font-extrabold text-slate-100 leading-snug font-heading tracking-tight">
+              {formatTitle(vacancy.posisi)}
             </h2>
-            <p className="text-sm text-slate-400 mt-0.5 font-medium">
-              {cleanText(vacancy.nama_perusahaan)}
+            <p className="text-xs sm:text-sm text-slate-400 mt-1 font-semibold">
+              {cleanText(vacancy.nama_perusahaan)} • {formatLocation(locationText)}
             </p>
           </div>
           <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            aria-label="Tutup detail" disabled={state === "saving"} onClick={onClose}
+            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/80 transition-colors active:scale-95 cursor-pointer"
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
+            <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Content Body */}
         <div className="p-5 sm:p-6 overflow-y-auto space-y-6 flex-1 text-sm custom-scrollbar">
           {/* Key Metrics Grid */}
-          <div className="grid grid-cols-3 gap-3 p-4 rounded-xl bg-slate-900/80 border border-slate-800 text-center">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 p-4 rounded-xl bg-slate-950/80 border border-slate-800/80 text-center items-center">
             <div>
-              <span className="block text-[11px] text-slate-400 uppercase tracking-wider font-semibold">Kuota</span>
-              <span className="text-lg font-bold text-slate-100">{vacancy.kuota}</span>
+              <span className="block text-[11px] text-slate-400 uppercase tracking-wider font-extrabold font-heading">Kuota</span>
+              <span className="text-xl font-black text-slate-100 font-mono tabular-nums">{vacancy.kuota}</span>
             </div>
             <div>
-              <span className="block text-[11px] text-slate-400 uppercase tracking-wider font-semibold">Pelamar</span>
-              <span className="text-lg font-bold text-slate-100">{vacancy.jumlah_pendaftar}</span>
+              <span className="block text-[11px] text-slate-400 uppercase tracking-wider font-extrabold font-heading">Pelamar</span>
+              <span className="text-xl font-black text-slate-100 font-mono tabular-nums">{vacancy.jumlah_pendaftar}</span>
             </div>
-            <div>
-              <span className="block text-[11px] text-slate-400 uppercase tracking-wider font-semibold">Peluang</span>
-              <span className="text-lg font-bold text-emerald-400">
-                {(vacancy.peluang_lolos * 100).toFixed(0)}%
-              </span>
+            <div className="col-span-2 sm:col-span-1 flex flex-col items-center">
+              <span className="block text-[11px] text-slate-400 uppercase tracking-wider font-extrabold font-heading mb-1">Peluang Lolos</span>
+              <PeluangBadge value={vacancy.peluang_lolos} size="sm" />
             </div>
+          </div>
+
+          <div className="space-y-2 text-xs text-slate-300">
+            <p>
+              {vacancy.source === "explorer" && "Arsip MagangHub Explorer · "}
+              {vacancy.source === "maghubtracker" && (
+                <><a className="underline" href="https://maghubtracker.algazcompany.com/" target="_blank" rel="noopener noreferrer">Arsip Maganghub Tracker</a> · </>
+              )}
+              {vacancy.source === "raihly" && (
+                <><a className="underline" href="https://magangtracker.raihly.com/arsip/batch-2" target="_blank" rel="noopener noreferrer">Arsip Raihly</a> · </>
+              )}
+              <ObservationDate value={vacancy.scraped_at} />
+            </p>
+            {vacancy.source === "maghubtracker" && (
+              <p>Arsip ini mencakup sebagian lowongan. Jumlah pelamar di beberapa posisi berasal dari pembaruan sebelumnya.</p>
+            )}
+            <VacancyHistory key={vacancy.id} id={vacancy.id} />
           </div>
 
           {/* Description */}
           {descriptionClean && (
             <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
+              <h4 className="text-xs font-black uppercase tracking-wider text-slate-400 mb-2 font-heading">
                 Deskripsi Lowongan
               </h4>
-              <div className="text-slate-300 leading-relaxed whitespace-pre-line bg-slate-900/80 p-4 rounded-xl border border-slate-800/80">
+              <div className="text-slate-300 leading-relaxed whitespace-pre-line bg-slate-950/80 p-4 rounded-xl border border-slate-800/80">
                 {descriptionClean}
               </div>
             </div>
@@ -101,43 +117,37 @@ export const VacancyDetailModal: React.FC<VacancyDetailModalProps> = ({ vacancy,
 
           {/* Dedicated Location Card */}
           <div>
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
+            <h4 className="text-xs font-black uppercase tracking-wider text-slate-400 mb-2 font-heading">
               Lokasi Penempatan
             </h4>
-            <div className="rounded-xl border border-slate-800/80 bg-gradient-to-r from-slate-900/90 via-slate-900/50 to-indigo-950/30 p-4 flex items-center justify-between gap-4 shadow-sm">
+            <div className="rounded-xl border border-slate-800/80 bg-gradient-to-r from-slate-950/90 via-slate-900/60 to-indigo-950/30 p-4 flex items-center justify-between gap-4 shadow-sm">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 shrink-0">
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-                  </svg>
+                <div className="w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/25 flex items-center justify-center text-indigo-400 shrink-0">
+                  <MapPin className="w-5 h-5" />
                 </div>
                 <div>
-                  <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  <span className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
                     Wilayah / Kota
                   </span>
-                  <span className="text-sm font-semibold text-slate-100">
+                  <span className="text-sm font-bold text-slate-100">
                     {locationText}
                   </span>
                 </div>
               </div>
-              <span className="px-3 py-1 rounded-full text-xs font-semibold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 shrink-0">
-                📍 Work Location
-              </span>
             </div>
           </div>
 
           {/* Prodi Requirements */}
           {vacancy.program_studi && (
             <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
+              <h4 className="text-xs font-black uppercase tracking-wider text-slate-400 mb-2 font-heading">
                 Kualifikasi Program Studi
               </h4>
               <div className="flex flex-wrap gap-1.5">
                 {vacancy.program_studi.split(",").map((p, idx) => (
                   <span
                     key={idx}
-                    className="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900/80 text-slate-300 border border-slate-800"
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-950/80 text-slate-300 border border-slate-800/80"
                   >
                     {p.trim()}
                   </span>
@@ -147,43 +157,22 @@ export const VacancyDetailModal: React.FC<VacancyDetailModalProps> = ({ vacancy,
           )}
         </div>
 
-        {/* Action Footer */}
-        <div className="p-4 sm:p-5 border-t border-slate-800/80 bg-slate-900/60 flex items-center justify-between gap-2 flex-wrap">
-          <button
-            onClick={onClose}
-            className="btn-secondary px-4 py-2 text-xs font-semibold"
-          >
-            Tutup
-          </button>
-
-          <div className="flex items-center gap-2">
-            <a
-              href={getKemnakerSearchUrl(vacancy)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-all flex items-center gap-1.5"
-              title="Jika lowongan spesifik diarsip/ditutup, gunakan pencarian kata kunci di Kemnaker"
-            >
-              🔍 Cari di Kemnaker
-            </a>
-
-            <a
-              href={getKemnakerOfficialUrl(vacancy)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-primary px-4 py-2 text-xs font-semibold flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-500/20"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                <polyline points="15 3 21 3 21 9" />
-                <line x1="10" y1="14" x2="21" y2="3" />
-              </svg>
-              Buka Lowongan Resmi ↗
+        <div className="space-y-3 border-t border-slate-800 p-5">
+          <p className="text-xs leading-relaxed text-slate-400">
+            Rasio kuota terhadap jumlah pendaftar ditambah satu hanya perkiraan. Periksa masa pendaftaran di MagangHub.
+          </p>
+          {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {state === "login" ? <Link href="/settings" className="text-sm text-indigo-300 underline">Masuk untuk melacak lamaran</Link>
+              : state === "saved" ? <Link href="/applications" className="text-sm text-emerald-300 underline">Tersimpan · Lihat lamaran</Link>
+              : <button className="btn-secondary inline-flex items-center gap-2" disabled={state === "saving"} onClick={track}>
+                  <Bookmark size={16} /> {state === "saving" ? "Menyimpan…" : "Lacak lamaran"}
+                </button>}
+            <a href={getKemnakerOfficialUrl(vacancy)} target="_blank" rel="noopener noreferrer" className="btn-primary inline-flex items-center gap-2">
+              Buka di MagangHub <ExternalLink size={16} />
             </a>
           </div>
         </div>
-      </div>
-    </div>,
-    document.body
+    </Dialog>
   );
 };

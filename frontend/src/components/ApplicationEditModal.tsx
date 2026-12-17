@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import React, { useState } from "react";
+import { Dialog } from "./Dialog";
 import { Application, ApplicationStatus } from "@/types";
 import { cleanText } from "@/lib/api";
 
 interface ApplicationEditModalProps {
-  application: Application | null;
+  application: Application;
   onClose: () => void;
   onSave: (appId: number, status: ApplicationStatus, notes: string) => Promise<void>;
   onDelete?: (appId: number) => Promise<void>;
@@ -16,31 +16,18 @@ export const ApplicationEditModal: React.FC<ApplicationEditModalProps> = ({
   onSave,
   onDelete,
 }) => {
-  const [mounted, setMounted] = useState(false);
-  const [status, setStatus] = useState<ApplicationStatus>("BELUM_MELAMAR");
-  const [notes, setNotes] = useState("");
+  const [status, setStatus] = useState<ApplicationStatus>(application.status);
+  const [notes, setNotes] = useState(application.catatan_pribadi || "");
   const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-    if (application) {
-      setStatus(application.status);
-      setNotes(application.catatan_pribadi || "");
-    }
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [application, onClose]);
-
-  if (!mounted || !application) return null;
+  const [error, setError] = useState("");
 
   const handleSave = async () => {
     setLoading(true);
     try {
       await onSave(application.id, status, notes);
       onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Perubahan gagal disimpan.");
     } finally {
       setLoading(false);
     }
@@ -52,35 +39,30 @@ export const ApplicationEditModal: React.FC<ApplicationEditModalProps> = ({
     try {
       await onDelete(application.id);
       onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Perubahan gagal disimpan.");
     } finally {
       setLoading(false);
     }
   };
 
-  const statusOptions: { label: string; value: ApplicationStatus; icon: string }[] = [
-    { label: "Belum Melamar", value: "BELUM_MELAMAR", icon: "⏳" },
-    { label: "Terkirim", value: "TERKIRIM", icon: "📤" },
-    { label: "Shortlist", value: "SHORTLIST", icon: "⭐" },
-    { label: "Ditolak HR", value: "DITOLAK", icon: "🚫" },
-    { label: "Dibatalkan User", value: "DIBATALKAN", icon: "✕" },
+  const statusOptions: { label: string; value: ApplicationStatus }[] = [
+    { label: "Belum Melamar", value: "BELUM_MELAMAR" },
+    { label: "Terkirim", value: "TERKIRIM" },
+    { label: "Shortlist", value: "SHORTLIST" },
+    { label: "Ditolak HR", value: "DITOLAK" },
+    { label: "Dibatalkan", value: "DIBATALKAN" },
   ];
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6 bg-black/75 backdrop-blur-md animate-fade-in"
-      onClick={onClose}
-    >
-      <div
-        className="glass-panel w-full max-w-lg shadow-2xl rounded-2xl border border-[var(--color-border)] overflow-hidden bg-[#0d131f] text-slate-100 animate-scale-up"
-        onClick={(e) => e.stopPropagation()}
-      >
+  return (
+    <Dialog titleId="app-modal-title" onClose={onClose} busy={loading} className="max-w-lg">
         {/* Header */}
         <div className="p-5 border-b border-[var(--color-border-subtle)] flex items-start justify-between gap-4 bg-[var(--color-surface-hover)]">
           <div>
             <span className="inline-block px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-blue-500/10 text-blue-400 border border-blue-500/20 mb-1">
               Edit Status Lamaran
             </span>
-            <h2 className="text-lg font-bold text-[var(--color-text-primary)] leading-snug">
+            <h2 id="app-modal-title" className="text-lg font-bold text-[var(--color-text-primary)] leading-snug">
               {cleanText(application.vacancy?.posisi) || "Posisi Magang"}
             </h2>
             <p className="text-xs text-[var(--color-text-secondary)] mt-0.5">
@@ -88,6 +70,7 @@ export const ApplicationEditModal: React.FC<ApplicationEditModalProps> = ({
             </p>
           </div>
           <button
+            aria-label="Tutup editor" disabled={loading}
             onClick={onClose}
             className="p-1.5 rounded-lg text-[var(--color-text-muted)] hover:text-white hover:bg-[var(--color-surface)] transition-colors"
           >
@@ -111,15 +94,15 @@ export const ApplicationEditModal: React.FC<ApplicationEditModalProps> = ({
                 return (
                   <button
                     key={opt.value}
+                    aria-pressed={isSelected}
                     type="button"
                     onClick={() => setStatus(opt.value)}
-                    className={`p-3 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
+                    className={`p-3 rounded-xl border text-left transition-colors flex items-center gap-2.5 ${
                       isSelected
                         ? "bg-blue-500/15 border-blue-500/50 text-blue-400 font-semibold shadow-lg shadow-blue-500/10"
                         : "bg-[var(--color-surface)] border-[var(--color-border-subtle)] text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)]"
                     }`}
                   >
-                    <span className="text-base">{opt.icon}</span>
                     <span>{opt.label}</span>
                   </button>
                 );
@@ -129,21 +112,21 @@ export const ApplicationEditModal: React.FC<ApplicationEditModalProps> = ({
 
           {/* Personal Notes */}
           <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--color-text-muted)] mb-2">
+            <label htmlFor="notes" className="block text-[11px] font-bold uppercase tracking-wider text-[var(--color-text-muted)] mb-2">
               Catatan Pribadi
             </label>
-            <textarea
+            <textarea id="notes" maxLength={4000}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               rows={3}
               placeholder="Contoh: Sudah submit form batch 1 tanggal 17 Juli 2026..."
-              className="w-full p-3 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border-subtle)] text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-blue-500/50 transition-colors"
+              className="w-full p-3 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border-subtle)] text-slate-100 placeholder:text-slate-500  focus:border-blue-500/50 transition-colors"
             />
           </div>
         </div>
 
-        {/* Action Footer */}
-        <div className="p-4 sm:p-5 border-t border-[var(--color-border-subtle)] bg-[var(--color-surface-hover)] flex items-center justify-between gap-3">
+        {error && <p className="px-5 pb-4 text-sm text-rose-300" role="alert">{error}</p>}
+        <div className="p-4 sm:p-5 border-t border-[var(--color-border-subtle)] bg-[var(--color-surface-hover)] flex flex-wrap items-center justify-between gap-3">
           <div>
             {onDelete && (
               <button
@@ -174,8 +157,6 @@ export const ApplicationEditModal: React.FC<ApplicationEditModalProps> = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>,
-    document.body
+    </Dialog>
   );
 };

@@ -9,15 +9,16 @@ import (
 )
 
 type visitor struct {
-	count    int
+	count       int
 	windowStart time.Time
 }
 
 type RateLimiter struct {
-	visitors map[string]*visitor
-	mu       sync.RWMutex
-	limit    int
-	window   time.Duration
+	visitors    map[string]*visitor
+	mu          sync.RWMutex
+	limit       int
+	window      time.Duration
+	nextCleanup time.Time
 }
 
 // NewRateLimiter creates a rate limiter with maxRequests per windowDuration per IP.
@@ -28,33 +29,21 @@ func NewRateLimiter(maxRequests int, windowDuration time.Duration) *RateLimiter 
 		window:   windowDuration,
 	}
 
-	// Clean expired entries every minute
-	go func() {
-		for {
-			time.Sleep(1 * time.Minute)
-			rl.cleanup()
-		}
-	}()
-
 	return rl
-}
-
-func (rl *RateLimiter) cleanup() {
-	rl.mu.Lock()
-	defer rl.mu.Unlock()
-	now := time.Now()
-	for ip, v := range rl.visitors {
-		if now.Sub(v.windowStart) > rl.window {
-			delete(rl.visitors, ip)
-		}
-	}
 }
 
 func (rl *RateLimiter) isAllowed(ip string) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
-
 	now := time.Now()
+	if now.After(rl.nextCleanup) {
+		for key, v := range rl.visitors {
+			if now.Sub(v.windowStart) > rl.window {
+				delete(rl.visitors, key)
+			}
+		}
+		rl.nextCleanup = now.Add(time.Minute)
+	}
 	v, exists := rl.visitors[ip]
 
 	if !exists || now.Sub(v.windowStart) > rl.window {

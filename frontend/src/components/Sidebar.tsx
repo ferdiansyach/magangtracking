@@ -1,117 +1,159 @@
 "use client";
 
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Menu, X, LayoutDashboard, Briefcase, FileCheck2, Settings, ShieldCheck, BriefcaseBusiness } from "lucide-react";
 
 const NAV_ITEMS = [
   {
     href: "/",
     label: "Dashboard",
-    icon: (
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="3" width="7" height="7" rx="1" />
-        <rect x="14" y="3" width="7" height="7" rx="1" />
-        <rect x="3" y="14" width="7" height="7" rx="1" />
-        <rect x="14" y="14" width="7" height="7" rx="1" />
-      </svg>
-    ),
+    icon: LayoutDashboard,
   },
   {
     href: "/vacancies",
     label: "Daftar Lowongan",
-    icon: (
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-        <polyline points="7.5 4.21 12 6.81 16.5 4.21" />
-        <polyline points="7.5 19.79 7.5 14.6 3 12" />
-        <polyline points="21 12 16.5 14.6 16.5 19.79" />
-        <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
-        <line x1="12" y1="22.08" x2="12" y2="12" />
-      </svg>
-    ),
+    icon: Briefcase,
   },
   {
     href: "/applications",
     label: "Pelacak Lamaran",
-    icon: (
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-        <rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
-        <path d="m9 14 2 2 4-4" />
-      </svg>
-    ),
+    icon: FileCheck2,
   },
   {
     href: "/settings",
     label: "Pengaturan Akun",
-    icon: (
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="12" r="3" />
-        <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
-      </svg>
-    ),
+    icon: Settings,
   },
   {
     href: "/admin",
     label: "Panel Admin",
-    icon: (
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-      </svg>
-    ),
+    icon: ShieldCheck,
   },
 ];
 
 export function Sidebar() {
   const pathname = usePathname();
+  const [isOpen, setIsOpen] = useState(false);
+
+  // A different tab can sign out or switch trackers while a private page is open.
+  useEffect(() => {
+    function resetAfterAccountChange(event: StorageEvent) {
+      if (event.storageArea === localStorage && (event.key === "user_session" || event.key === null)) {
+        window.location.reload();
+      }
+    }
+    window.addEventListener("storage", resetAfterAccountChange);
+    return () => window.removeEventListener("storage", resetAfterAccountChange);
+  }, []);
+
+  const toggle = useRef<HTMLButtonElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!isOpen) return;
+    close.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsOpen(false);
+        toggle.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [isOpen]);
 
   return (
-    <aside className="fixed left-0 top-0 bottom-0 w-[260px] bg-[var(--color-surface)] border-r border-[var(--color-border)] flex flex-col z-40">
-      {/* Logo */}
-      <div className="p-6 border-b border-[var(--color-border)]">
+    <>
+      {/* 📱 Mobile Top Navigation Bar (< md breakpoint) */}
+      <header className="md:hidden sticky top-0 z-40 bg-slate-950/90  border-b border-slate-800/80 px-4 py-3 flex items-center justify-between shadow-xl">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-lg shadow-indigo-500/20">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
-              <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
-            </svg>
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 to-indigo-700 flex items-center justify-center shadow-md shadow-indigo-500/25 border border-indigo-400/30">
+            <BriefcaseBusiness className="w-4 h-4 text-white" />
           </div>
           <div>
-            <h1 className="text-base font-bold text-white tracking-tight">MagangHub</h1>
-            <p className="text-[0.65rem] text-[var(--color-text-dim)] font-medium uppercase tracking-widest">Tracker</p>
+            <p className="text-sm font-black text-white tracking-tight font-heading">MagangHub</p>
+            <p className="text-[0.6rem] text-slate-400 font-extrabold uppercase tracking-widest">Tracker Kemnaker</p>
           </div>
         </div>
-      </div>
 
-      {/* Navigation */}
-      <nav className="flex-1 p-4 space-y-1">
-        <p className="text-[0.65rem] font-semibold text-[var(--color-text-dim)] uppercase tracking-widest px-3 mb-3">
-          Menu
-        </p>
-        {NAV_ITEMS.map((item) => {
-          const isActive = pathname === item.href;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={`sidebar-link ${isActive ? "active" : ""}`}
-            >
-              {item.icon}
-              {item.label}
-            </Link>
-          );
-        })}
-      </nav>
+        <button
+          onClick={() => setIsOpen(!isOpen)}
+          className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-200 hover:text-white hover:bg-slate-800 active:scale-95 transition-colors cursor-pointer "
+          ref={toggle} aria-label="Menu navigasi" aria-expanded={isOpen} aria-controls="navigation"
+        >
+          {isOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+        </button>
+      </header>
 
-      {/* Footer */}
-      <div className="p-4 border-t border-[var(--color-border)]">
-        <div className="glass-card p-3">
-          <p className="text-xs text-[var(--color-text-dim)]">Data dari</p>
-          <p className="text-sm font-semibold text-[var(--color-text-muted)]">MagangHub Kemnaker</p>
-          <p className="text-[0.65rem] text-[var(--color-text-dim)] mt-1">Kementerian Ketenagakerjaan RI</p>
+      {/* 📱 Mobile Slide-over Drawer Backdrop */}
+      {isOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-40 bg-slate-950/80 backdrop-blur-sm transition-opacity"
+          onClick={() => setIsOpen(false)}
+        />
+      )}
+
+      {/* 💻 Desktop Sidebar & Mobile Drawer Wrapper */}
+      <aside id="navigation"
+        className={`fixed top-0 bottom-0 left-0 z-50 w-[260px] bg-slate-900/95 backdrop-blur-2xl border-r border-slate-800/80 flex flex-col transition-transform duration-300 ease-out  ${
+          isOpen ? "translate-x-0" : "invisible md:visible -translate-x-full md:translate-x-0"
+        }`}
+      >
+        {/* Sidebar Header / Logo */}
+        <div className="p-5 border-b border-slate-800/80 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-indigo-700 flex items-center justify-center shadow-lg shadow-indigo-500/25 border border-indigo-400/30">
+              <BriefcaseBusiness className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <p className="text-base font-extrabold text-white tracking-tight font-heading">MagangHub</p>
+              <p className="text-[0.65rem] text-indigo-400 font-extrabold uppercase tracking-widest">Tracker Kemnaker</p>
+            </div>
+          </div>
+
+          <button
+            ref={close} aria-label="Tutup menu" onClick={() => { setIsOpen(false); toggle.current?.focus(); }}
+            className="md:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
-      </div>
-    </aside>
+
+        {/* Navigation Items */}
+        <nav className="flex-1 p-4 space-y-1.5 overflow-y-auto">
+          <p className="text-[0.65rem] font-extrabold text-slate-500 uppercase tracking-widest px-3 mb-3">
+            Menu Utama
+          </p>
+          {NAV_ITEMS.map((item) => {
+            const isActive = pathname === item.href;
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.href}
+                href={item.href} aria-current={isActive ? "page" : undefined}
+                onClick={() => setIsOpen(false)}
+                className={`relative flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors duration-200 group ${
+                  isActive
+                    ? "bg-indigo-600/15 text-indigo-300 border border-indigo-500/30 shadow-sm"
+                    : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/60"
+                }`}
+              >
+                {isActive && (
+                  <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-indigo-500 rounded-r-full shadow-md shadow-indigo-500" />
+                )}
+                <Icon className={`w-4 h-4 transition-transform  ${isActive ? "text-indigo-400" : "text-slate-400 group-hover:text-slate-200"}`} />
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="border-t border-slate-800 p-5 text-xs leading-relaxed text-slate-400">
+          Pelacak independen. Cek informasi resmi di{" "}
+          <a className="text-indigo-300 underline" href="https://maganghub.kemnaker.go.id/" target="_blank" rel="noopener noreferrer">MagangHub Kemnaker</a>.
+        </div>
+      </aside>
+    </>
   );
 }

@@ -4,22 +4,16 @@ import { Sidebar } from "@/components/Sidebar";
 
 export const metadata: Metadata = {
   title: "MagangHub Tracker",
-  description: "Track and filter MagangHub Kemnaker internship vacancies with smart filters and application status tracking.",
+  description: "Cari lowongan MagangHub, bandingkan kuota, dan pantau lamaran magang Anda.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="id" suppressHydrationWarning>
-      <head>
-        <link
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
-          rel="stylesheet"
-        />
-      </head>
-      <body suppressHydrationWarning>
-        <div className="flex min-h-screen">
+    <html lang="id">
+      <body>
+        <div className="flex flex-col md:flex-row min-h-screen bg-slate-950 text-slate-100 font-sans antialiased">
           <Sidebar />
-          <main className="flex-1 ml-[260px] p-8 max-w-[1400px]">
+          <main className="flex-1 ml-0 md:ml-[260px] p-4 sm:p-6 lg:p-8 min-h-screen min-w-0 flex flex-col justify-start">
             {children}
           </main>
         </div>

@@ -2,179 +2,111 @@ package services
 
 import (
 	"encoding/json"
-	"fmt"
-	"io"
-	"log"
-	"net/http"
+	"errors"
 	"strings"
 	"time"
 
-	"backend-go/config"
 	"backend-go/models"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
-type KemnakerApplicationItem struct {
-	ID            string `json:"id"`
-	LowonganID    string `json:"lowongan_id"`
-	Status        string `json:"status"`
-	NamaPosisi    string `json:"nama_posisi"`
-	NamaPerusahaan string `json:"nama_perusahaan"`
+type ApplicationItem struct {
+	LowonganID     string `json:"lowongan_id"`
+	Status         string `json:"status"`
 	TanggalMelamar string `json:"tanggal_melamar"`
-	DetailUrl     string `json:"detail_url"`
 }
 
-type KemnakerApiResponse struct {
-	Status  bool   `json:"status"`
-	Message string `json:"message"`
-	Data    struct {
-		Items []KemnakerApplicationItem `json:"items"`
-		Data  []KemnakerApplicationItem `json:"data"`
-	} `json:"data"`
+var ErrImport = errors.New("Periksa format, status, tanggal, dan ID lowongan. Impor dibatalkan tanpa mengubah data.")
+
+func ImportApplications(db *gorm.DB, userID string, raw []byte) (int, error) {
+	var items []ApplicationItem
+	if json.Unmarshal(raw, &items) != nil {
+		var envelope struct {
+			Data struct {
+				Items []ApplicationItem `json:"items"`
+				Data  []ApplicationItem `json:"data"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(raw, &envelope) != nil {
+			return 0, ErrImport
+		}
+		items = envelope.Data.Items
+		if items == nil {
+			items = envelope.Data.Data
+		}
+	}
+	if items == nil || len(items) > 500 || userID == "" {
+		return 0, ErrImport
+	}
+	seen := make(map[string]bool)
+	err := db.Transaction(func(tx *gorm.DB) error {
+		for _, it := range items {
+			id := strings.TrimSpace(it.LowonganID)
+			status := mapKemnakerStatus(it.Status)
+			if id == "" || seen[id] || status == "" {
+				return ErrImport
+			}
+			seen[id] = true
+			var applied *time.Time
+			if it.TanggalMelamar != "" {
+				d, err := time.Parse(time.RFC3339, it.TanggalMelamar)
+				if err != nil {
+					d, err = time.Parse("2006-01-02", it.TanggalMelamar)
+				}
+				if err != nil {
+					return ErrImport
+				}
+				applied = &d
+			}
+			var v models.Vacancy
+			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("maganghub_id = ?", id).First(&v).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrImport
+			}
+			if err != nil {
+				return err
+			}
+			var app models.Application
+			err = tx.Where("user_id = ? AND vacancy_id = ?", userID, v.ID).First(&app).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				app = models.Application{UserID: userID, VacancyID: v.ID, Status: status, TanggalMelamar: applied}
+				if err := tx.Create(&app).Error; err != nil {
+					return err
+				}
+			} else if err != nil {
+				return err
+			} else {
+				changes := map[string]any{"status": status}
+				if applied != nil {
+					changes["tanggal_melamar"] = applied
+				}
+				if err := tx.Model(&app).Updates(changes).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(items), nil
 }
 
-func SyncOfficialKemnakerApplications(userID string, token string) (int, error) {
-	if token == "" {
-		return 0, fmt.Errorf("token SIAPkerja Kemnaker tidak boleh kosong")
-	}
-
-	cleanToken := strings.TrimPrefix(strings.TrimSpace(token), "Bearer ")
-
-	// Primary endpoint for applicant applications on Kemnaker SIAPkerja
-	reqURL := "https://maganghub.kemnaker.go.id/api/v1/pelamar/lamaran"
-
-	req, err := http.NewRequest("GET", reqURL, nil)
-	if err != nil {
-		return 0, fmt.Errorf("gagal membuat request: %v", err)
-	}
-
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-	req.Header.Set("Accept", "application/json, text/plain, */*")
-	req.Header.Set("Authorization", "Bearer "+cleanToken)
-	req.Header.Set("Cookie", "token_access="+cleanToken)
-
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, fmt.Errorf("gagal terhubung ke server Kemnaker: %v", err)
-	}
-	defer resp.Body.Close()
-
-	bodyBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return 0, fmt.Errorf("gagal membaca respon Kemnaker: %v", err)
-	}
-
-	if resp.StatusCode == 401 || resp.StatusCode == 403 {
-		return 0, fmt.Errorf("token SIAPkerja Kemnaker tidak valid atau telah kedaluwarsa (401 Unauthorized)")
-	}
-
-	var apiResp KemnakerApiResponse
-	var rawItems []KemnakerApplicationItem
-
-	if err := json.Unmarshal(bodyBytes, &apiResp); err == nil {
-		if len(apiResp.Data.Items) > 0 {
-			rawItems = apiResp.Data.Items
-		} else if len(apiResp.Data.Data) > 0 {
-			rawItems = apiResp.Data.Data
-		}
-	}
-
-	// Direct array fallback unmarshal
-	if len(rawItems) == 0 {
-		var listResp []KemnakerApplicationItem
-		if err := json.Unmarshal(bodyBytes, &listResp); err == nil {
-			rawItems = listResp
-		}
-	}
-
-	db := config.DB
-	syncedCount := 0
-	now := time.Now()
-
-	for _, item := range rawItems {
-		var vacancy models.Vacancy
-		found := false
-
-		// 1. Match by maganghub_id UUID if available
-		if item.LowonganID != "" {
-			if err := db.Where("maganghub_id = ?", item.LowonganID).First(&vacancy).Error; err == nil {
-				found = true
-			}
-		}
-
-		// 2. Match by posisi & nama_perusahaan if maganghub_id did not match directly
-		if !found && item.NamaPosisi != "" {
-			cleanPos := strings.ReplaceAll(item.NamaPosisi, "&amp;", "&")
-			cleanComp := strings.ReplaceAll(item.NamaPerusahaan, "&amp;", "&")
-			if err := db.Where("posisi LIKE ? AND nama_perusahaan LIKE ?", "%"+cleanPos+"%", "%"+cleanComp+"%").First(&vacancy).Error; err == nil {
-				found = true
-			}
-		}
-
-		if !found {
-			log.Printf("⚠️ Lowongan Kemnaker '%s' @ '%s' tidak ditemukan di database katalog lokal, dilewati.", item.NamaPosisi, item.NamaPerusahaan)
-			continue
-		}
-
-		// Map Kemnaker Official Status
-		mappedStatus := mapKemnakerStatus(item.Status)
-
-		// Parse apply date
-		applyDate := now
-		if item.TanggalMelamar != "" {
-			if t, err := time.Parse("2006-01-02", item.TanggalMelamar); err == nil {
-				applyDate = t
-			} else if t, err := time.Parse(time.RFC3339, item.TanggalMelamar); err == nil {
-				applyDate = t
-			}
-		}
-
-		// Check if application record already exists for this vacancy and user
-		var app models.Application
-		err := db.Where("vacancy_id = ? AND user_id = ?", vacancy.ID, userID).First(&app).Error
-
-		if err != nil {
-			// Create new Application record with official status from Kemnaker
-			app = models.Application{
-				UserID:         userID,
-				VacancyID:      vacancy.ID,
-				Status:         mappedStatus,
-				CatatanPribadi: "Terhubung otomatis dengan Kemnaker Resmi (" + item.Status + ")",
-				TanggalMelamar: &applyDate,
-				CreatedAt:      now,
-				UpdatedAt:      now,
-			}
-			if err := db.Create(&app).Error; err == nil {
-				syncedCount++
-			}
-		} else {
-			// Update existing Application status
-			app.Status = mappedStatus
-			app.CatatanPribadi = "Update otomatis dari Kemnaker Resmi (" + item.Status + ")"
-			app.UpdatedAt = now
-			if err := db.Save(&app).Error; err == nil {
-				syncedCount++
-			}
-		}
-	}
-
-	return syncedCount, nil
-}
-
-func mapKemnakerStatus(rawStatus string) models.ApplicationStatus {
-	s := strings.ToUpper(strings.TrimSpace(rawStatus))
-	switch {
-	case strings.Contains(s, "LOLOS") || strings.Contains(s, "DITERIMA") || strings.Contains(s, "ACCEPTED"):
-		return models.StatusShortlist
-	case strings.Contains(s, "BATAL") || strings.Contains(s, "CANCEL"):
-		return models.StatusDibatalkan
-	case strings.Contains(s, "TOLAK") || strings.Contains(s, "REJECTED") || strings.Contains(s, "GAGAL"):
+func mapKemnakerStatus(raw string) models.ApplicationStatus {
+	switch strings.ToUpper(strings.Join(strings.Fields(strings.ReplaceAll(raw, "_", " ")), " ")) {
+	case "BELUM MELAMAR", "DRAFT":
+		return models.StatusBelumMelamar
+	case "TIDAK LOLOS", "TIDAK DITERIMA", "TIDAK LULUS", "DITOLAK", "REJECTED", "GAGAL":
 		return models.StatusDitolak
-	case strings.Contains(s, "SELEKSI") || strings.Contains(s, "VERIFIKASI") || strings.Contains(s, "SHORTLIST") || strings.Contains(s, "INTERVIEW"):
+	case "DIBATALKAN", "BATAL", "CANCELED", "CANCELLED":
+		return models.StatusDibatalkan
+	case "LOLOS", "DITERIMA", "ACCEPTED", "SHORTLIST", "INTERVIEW", "SELEKSI", "VERIFIKASI":
 		return models.StatusShortlist
-	case strings.Contains(s, "KIRIM") || strings.Contains(s, "SUBMITTED") || strings.Contains(s, "DRAFT"):
+	case "TERKIRIM", "SUBMITTED", "DIKIRIM":
 		return models.StatusTerkirim
 	default:
-		return models.StatusTerkirim
+		return ""
 	}
 }

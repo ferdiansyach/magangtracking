@@ -25,17 +25,34 @@ export interface Vacancy {
   tahun?: number;
   logo_url: string;
   detail_url: string;
+  source: string;
   scraped_at: string | null;
   created_at: string | null;
   application_status: string | null;
 }
 
+export interface VacancyObservation {
+  observed_at: string;
+  kuota: number;
+  jumlah_pendaftar: number;
+  batch: string;
+  source: string;
+}
+
+export interface CatalogInfo {
+  latest_observation: string | null;
+  last_success: string | null;
+  import_status: ScrapeStatus | "";
+}
+
 export interface VacancyListResponse {
+  catalog: CatalogInfo;
   items: Vacancy[];
   total: number;
   page: number;
   per_page: number;
   total_pages: number;
+  stats: MajorAnalytics;
 }
 
 export interface ProvinsiCount {
@@ -116,6 +133,7 @@ export interface ScrapeConfig {
   delay_seconds: number;
   max_pages: number;
   items_per_page: number;
+  next_page: number;
   created_at: string | null;
   updated_at: string | null;
 }
@@ -126,18 +144,45 @@ export interface ScrapeLog {
   finished_at: string | null;
   status: ScrapeStatus;
   total_pages: number;
+  stats: MajorAnalytics;
   total_vacancies: number;
   new_vacancies: number;
   updated_vacancies: number;
   kode_provinsi: string;
   error_message: string;
+  retry_at?: string;
 }
 
 /* Dashboard ──────────────────────────────────────────────────── */
 
 export interface DashboardData {
+  catalog: CatalogInfo;
+  tracker_connected: boolean;
   vacancy_stats: VacancyStats;
   application_summary: ApplicationSummary;
   recent_vacancies: Vacancy[];
   last_scrape: ScrapeLog | null;
+}
+
+/* Scrape Cleanup ─────────────────────────────────────────────── */
+
+export interface ScrapeCleanupRequest {
+  older_than_days: number;
+  keep_applied: boolean;
+  delete_vacancies: boolean;
+  delete_logs: boolean;
+}
+
+export interface ScrapeCleanupPreview {
+  cutoff_date: string;
+  total_vacancies_matched: number;
+  protected_vacancies: number;
+  vacancies_to_delete: number;
+  logs_to_delete: number;
+}
+
+export interface ScrapeCleanupResponse {
+  message: string;
+  vacancies_deleted: number;
+  logs_deleted: number;
 }

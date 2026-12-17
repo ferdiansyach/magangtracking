@@ -1,0 +1,61 @@
+name: Project checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local_ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend-go/go.mod
+          cache-dependency-path: backend-go/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Verify Go modules, build and test SQLite
+        working-directory: backend-go
+        run: |
+          go mod verify
+          go vet ./...
+          go build ./...
+          go test -race -count=1 ./...
+      - name: Test with PostgreSQL
+        working-directory: backend-go
+        env:
+          TEST_POSTGRES_DSN: postgres://postgres:local_ci_only@127.0.0.1:5432/postgres?sslmode=disable
+        run: go test -count=1 ./router ./services ./cmd/check_db
+      - name: Check frontend and build
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:8419
+        run: |
+          npm ci
+          npm audit --omit=dev --audit-level=high
+          npm run lint
+          npm run typecheck
+          npm run build
+      - name: Test Chromium against a disposable Go server
+        working-directory: frontend
+        run: |
+          npx playwright install --with-deps chromium --only-shell
+          npm test
